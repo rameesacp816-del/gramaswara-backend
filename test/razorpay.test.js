@@ -130,3 +130,83 @@ test("paid applications cannot bypass verified checkout", async (t) => {
   assert.equal(orderResponse.status, 503);
   assert.equal(orderResult.code, "PAYMENT_NOT_CONFIGURED");
 });
+
+test("revenue transactions require an officer token and separate live, test, and unclassified totals", async (t) => {
+  const express = require("express");
+  const jwt = require("jsonwebtoken");
+  const Application = require("../models/Application");
+  const paymentsRoute = require("../routes/payments");
+  const originalAggregate = Application.aggregate;
+  const originalJwtSecret = process.env.JWT_SECRET;
+  const secret = "local-revenue-test-secret";
+  let pipeline;
+
+  process.env.JWT_SECRET = secret;
+  Application.aggregate = async (value) => {
+    pipeline = value;
+    return [{
+      summary: [
+        { _id: "live", amountPaise: 2500, count: 1 },
+        { _id: "test", amountPaise: 1800, count: 2 },
+        { _id: "unknown", amountPaise: 500, count: 1 },
+      ],
+      transactions: [{
+        applicationId: "GS-2026-000001",
+        serviceKey: "residence_certificate",
+        serviceName_en: "Residence Certificate",
+        callerPhone: "9999999999",
+        payment: {
+          mode: "test",
+          amountPaise: 1800,
+          paymentId: "pay_test_1",
+          orderId: "order_test_1",
+          paidAt: new Date("2026-01-10T10:00:00.000Z"),
+        },
+      }],
+    }];
+  };
+
+  const app = express();
+  app.use("/api/payments", paymentsRoute);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  t.after(async () => {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    Application.aggregate = originalAggregate;
+    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwtSecret;
+  });
+
+  const origin = `http://127.0.0.1:${server.address().port}/api/payments/revenue`;
+  const unauthorized = await fetch(origin);
+  assert.equal(unauthorized.status, 401);
+
+  const token = jwt.sign({ role: "admin" }, secret);
+  const response = await fetch(
+    `${origin}?page=2&limit=1&serviceKey=residence_certificate&from=2026-01-01&to=2026-01-31&search=GS-2026`,
+    { headers: { authorization: `Bearer ${token}` } }
+  );
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.summary.livePaise, 2500);
+  assert.equal(result.summary.testPaise, 1800);
+  assert.equal(result.summary.unclassifiedPaise, 500);
+  assert.equal(result.summary.capturedCount, 4);
+  assert.equal(result.transactions[0].payment.mode, "test");
+  assert.equal(result.pagination.page, 2);
+  assert.equal(result.pagination.total, 4);
+
+  const match = pipeline[0].$match;
+  assert.equal(match["payment.status"], "paid");
+  assert.equal(match["payment.provider"], "razorpay");
+  assert.equal(match.serviceKey, "residence_certificate");
+  assert.equal(match["payment.paidAt"].$gte.toISOString(), "2026-01-01T00:00:00.000Z");
+  assert.equal(match["payment.paidAt"].$lt.toISOString(), "2026-02-01T00:00:00.000Z");
+  assert.equal(match.$or[0].applicationId.source, "GS-2026");
+  assert.deepEqual(pipeline[1].$facet.transactions.slice(0, 3), [
+    { $sort: { "payment.paidAt": -1, _id: -1 } },
+    { $skip: 1 },
+    { $limit: 1 },
+  ]);
+});

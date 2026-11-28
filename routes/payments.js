@@ -5,8 +5,23 @@ const PaymentAttempt = require("../models/PaymentAttempt");
 const Service = require("../models/Service");
 const generateApplicationId = require("../utils/generateId");
 const { getRazorpayConfig, toPaise, verifyPaymentSignature } = require("../utils/razorpay");
+const { requireAdmin } = require("../middleware/auth");
 
 const router = express.Router();
+const DEFAULT_PAGE_SIZE = 25;
+const MAX_PAGE_SIZE = 100;
+
+function parseDateBoundary(value, inclusiveEnd) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  if (inclusiveEnd) date.setUTCDate(date.getUTCDate() + 1);
+  return date;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function isValidApplicationPayload(body) {
   return (
@@ -178,6 +193,9 @@ router.post("/verify", async (req, res) => {
       payment: {
         status: "paid",
         provider: "razorpay",
+        mode: razorpay.keyId.startsWith("rzp_test_")
+          ? "test"
+          : razorpay.keyId.startsWith("rzp_live_") ? "live" : "unknown",
         orderId: attempt.orderId,
         paymentId,
         amountPaise: attempt.amountPaise,
@@ -216,6 +234,144 @@ router.post("/verify", async (req, res) => {
       message: "Could not verify the payment with Razorpay. You can retry verification before starting another checkout.",
       code: "PAYMENT_VERIFICATION_FAILED",
     });
+  }
+});
+
+router.get("/revenue", requireAdmin, async (req, res) => {
+  try {
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? DEFAULT_PAGE_SIZE : Number(req.query.limit);
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+      return res.status(400).json({ message: "Invalid page or page size." });
+    }
+
+    const match = {
+      "payment.status": "paid",
+      "payment.provider": "razorpay",
+    };
+    if (req.query.serviceKey !== undefined) {
+      if (typeof req.query.serviceKey !== "string") {
+        return res.status(400).json({ message: "Invalid service filter." });
+      }
+      if (req.query.serviceKey) match.serviceKey = req.query.serviceKey;
+    }
+
+    const dateRange = {};
+    if (req.query.from !== undefined) {
+      const from = parseDateBoundary(req.query.from, false);
+      if (!from) return res.status(400).json({ message: "Invalid start date." });
+      dateRange.$gte = from;
+    }
+    if (req.query.to !== undefined) {
+      const to = parseDateBoundary(req.query.to, true);
+      if (!to) return res.status(400).json({ message: "Invalid end date." });
+      dateRange.$lt = to;
+    }
+    if (Object.keys(dateRange).length) match["payment.paidAt"] = dateRange;
+    if (dateRange.$gte && dateRange.$lt && dateRange.$gte >= dateRange.$lt) {
+      return res.status(400).json({ message: "The start date must not be after the end date." });
+    }
+
+    if (req.query.search !== undefined) {
+      if (typeof req.query.search !== "string" || req.query.search.length > 100) {
+        return res.status(400).json({ message: "Search text must be 100 characters or fewer." });
+      }
+      const term = req.query.search.trim();
+      if (term) {
+        const expression = new RegExp(escapeRegex(term), "i");
+        match.$or = [
+          { applicationId: expression },
+          { serviceName_en: expression },
+          { serviceName_ml: expression },
+          { callerPhone: expression },
+          { "payment.paymentId": expression },
+          { "payment.orderId": expression },
+        ];
+      }
+    }
+
+    const offset = (page - 1) * limit;
+    const [result] = await Application.aggregate([
+      { $match: match },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: { $ifNull: ["$payment.mode", "unknown"] },
+                amountPaise: { $sum: "$payment.amountPaise" },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+          transactions: [
+            { $sort: { "payment.paidAt": -1, _id: -1 } },
+            { $skip: offset },
+            { $limit: limit },
+            {
+              $project: {
+                _id: 0,
+                applicationId: 1,
+                serviceKey: 1,
+                serviceName_en: 1,
+                serviceName_ml: 1,
+                callerPhone: 1,
+                payment: {
+                  status: "$payment.status",
+                  mode: { $ifNull: ["$payment.mode", "unknown"] },
+                  orderId: "$payment.orderId",
+                  paymentId: "$payment.paymentId",
+                  amountPaise: "$payment.amountPaise",
+                  currency: "$payment.currency",
+                  paidAt: { $ifNull: ["$payment.paidAt", "$createdAt"] },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const summary = {
+      capturedCount: 0,
+      totalPaise: 0,
+      liveCount: 0,
+      livePaise: 0,
+      testCount: 0,
+      testPaise: 0,
+      unclassifiedCount: 0,
+      unclassifiedPaise: 0,
+    };
+    for (const group of result?.summary || []) {
+      summary.capturedCount += group.count;
+      summary.totalPaise += group.amountPaise;
+      if (group._id === "live") {
+        summary.liveCount = group.count;
+        summary.livePaise = group.amountPaise;
+      } else if (group._id === "test") {
+        summary.testCount = group.count;
+        summary.testPaise = group.amountPaise;
+      } else {
+        summary.unclassifiedCount += group.count;
+        summary.unclassifiedPaise += group.amountPaise;
+      }
+    }
+
+    res.json({
+      transactions: result?.transactions || [],
+      summary,
+      pagination: {
+        page,
+        limit,
+        total: summary.capturedCount,
+        pages: Math.ceil(summary.capturedCount / limit),
+      },
+    });
+  } catch (err) {
+    console.error("Failed to load revenue transactions.", {
+      code: typeof err.code === "string" ? err.code : undefined,
+    });
+    res.status(500).json({ message: "Failed to load revenue transactions." });
   }
 });
 

@@ -13,6 +13,7 @@ const PaymentSchema = new mongoose.Schema(
   {
     status: { type: String, enum: ["paid", "not_required"], required: true },
     provider: { type: String, enum: ["razorpay"] },
+    mode: { type: String, enum: ["test", "live", "unknown"], default: "unknown" },
     orderId: { type: String },
     paymentId: { type: String },
     amountPaise: { type: Number, min: 0, required: true },
