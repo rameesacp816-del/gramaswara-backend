@@ -12,6 +12,33 @@ const FieldSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const DocumentDetailsSchema = new mongoose.Schema(
+  {
+    name_en: { type: String, trim: true, required: true },
+    name_ml: { type: String, trim: true, required: true },
+    description_en: { type: String, trim: true, default: "" },
+    description_ml: { type: String, trim: true, default: "" },
+    url: {
+      type: String,
+      trim: true,
+      default: "",
+      validate: {
+        validator(value) {
+          if (!value) return true;
+          try {
+            const parsed = new URL(value);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        message: "Related document links must use http or https.",
+      },
+    },
+  },
+  { _id: false }
+);
+
 const ServiceSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true }, // e.g. residence_certificate
@@ -30,6 +57,7 @@ const ServiceSchema = new mongoose.Schema(
     purpose_ml: { type: String, trim: true, default: "" },
     requiredDocuments_en: { type: [String], default: [] },
     requiredDocuments_ml: { type: [String], default: [] },
+    requiredDocumentsDetailed: { type: [DocumentDetailsSchema], default: [] },
     documentsDisclaimer_en: { type: String, trim: true, default: "" },
     documentsDisclaimer_ml: { type: String, trim: true, default: "" },
     registrationRequirements_en: { type: [String], default: [] },
@@ -37,12 +65,21 @@ const ServiceSchema = new mongoose.Schema(
     governmentFee: { type: Number, min: 0 },
     serviceCharge: { type: Number, min: 0 },
     otherCharges: { type: Number, min: 0 },
+    stampCharge: { type: Number, min: 0 },
+    scanningPrintingChargePerPage: { type: Number, min: 0 },
+    feeTotal: { type: Number, min: 0 },
+    isFreeService: { type: Boolean, default: false },
     feeInformation_en: { type: String, trim: true, default: "" },
     feeInformation_ml: { type: String, trim: true, default: "" },
+    concessions_en: { type: String, trim: true, default: "" },
+    concessions_ml: { type: String, trim: true, default: "" },
     relatedDocuments_en: { type: [String], default: [] },
     relatedDocuments_ml: { type: [String], default: [] },
+    relatedDocumentsDetailed: { type: [DocumentDetailsSchema], default: [] },
     processingTime_en: { type: String, trim: true, default: "" },
     processingTime_ml: { type: String, trim: true, default: "" },
+    expectedDelivery_en: { type: String, trim: true, default: "" },
+    expectedDelivery_ml: { type: String, trim: true, default: "" },
     validity_en: { type: String, trim: true, default: "" },
     validity_ml: { type: String, trim: true, default: "" },
   },

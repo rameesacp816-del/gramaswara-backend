@@ -29,7 +29,6 @@ const serviceDetails = {
       "വിവാഹ സർട്ടിഫിക്കറ്റ്",
       "സത്യവാങ്മൂലം — 21 ദിവസത്തിന് ശേഷമുള്ള വൈകിയുള്ള രജിസ്ട്രേഷനിൽ ആവശ്യമാണ്.",
     ],
-    governmentFee: 40,
     relatedDocuments_en: [
       "Birth Certificate Correction — Correct recorded birth details under the applicable correction rules.",
       "Birth Certificate Name Inclusion — Official guidance for adding a child's name to an existing birth record.",
@@ -72,7 +71,6 @@ const serviceDetails = {
       "അപേക്ഷകന്റെ തിരിച്ചറിയൽ രേഖ",
       "സത്യവാങ്മൂലം — 21 ദിവസത്തിന് ശേഷമുള്ള വൈകിയുള്ള രജിസ്ട്രേഷനിൽ ആവശ്യമാണ്.",
     ],
-    governmentFee: 40,
     relatedDocuments_en: [
       "Death Certificate Correction — Official guidance for correcting recorded death details under applicable rules.",
       "Death Certificate Download — Official certificate-search guidance for an already registered death.",

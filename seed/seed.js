@@ -5,6 +5,7 @@ const Service = require("../models/Service");
 const Admin = require("../models/Admin");
 const Category = require("../models/Category");
 const mongoose = require("mongoose");
+const residenceCertificateDetails = require("../data/residenceCertificateDetails");
 
 const services = [
   {
@@ -13,6 +14,7 @@ const services = [
     name_ml: "വാസസ്ഥല സർട്ടിഫിക്കറ്റ്",
     description_en: "Certifies that you are a permanent resident of this Panchayat.",
     description_ml: "നിങ്ങൾ ഈ പഞ്ചായത്തിലെ സ്ഥിര താമസക്കാരനാണെന്ന് സാക്ഷ്യപ്പെടുത്തുന്ന സർട്ടിഫിക്കറ്റ്.",
+    ...residenceCertificateDetails,
     category: "certificate",
     keywords: [
       "residence", "residence certificate", "address proof", "living certificate",

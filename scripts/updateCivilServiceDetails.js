@@ -35,7 +35,6 @@ const serviceDetails = {
       "സാധാരണയായി ജനനം 21 ദിവസത്തിനകം റിപ്പോർട്ട് ചെയ്യണം.",
       "വൈകിയുള്ള റിപ്പോർട്ടിംഗിന് സമയപരിധി വിഭാഗത്തിൽ നൽകിയിരിക്കുന്ന നടപടിക്രമം പാലിക്കുക.",
     ],
-    serviceCharge: 18,
     relatedDocuments_en: [
       "Birth registration details.",
       "Hospital birth report, where applicable.",
@@ -90,7 +89,6 @@ const serviceDetails = {
       "സാധാരണയായി മരണം 21 ദിവസത്തിനകം റിപ്പോർട്ട് ചെയ്യണം.",
       "വൈകിയുള്ള റിപ്പോർട്ടിംഗിന് സമയപരിധി വിഭാഗത്തിൽ നൽകിയിരിക്കുന്ന നടപടിക്രമം പാലിക്കുക.",
     ],
-    serviceCharge: 18,
     relatedDocuments_en: [
       "Death registration details.",
       "Hospital death report, where applicable.",

@@ -10,6 +10,7 @@
     "seed": "node seed/seed.js",
     "update:civil-service-details": "node scripts/updateCivilServiceDetails.js",
     "update:income-service-details": "node scripts/updateIncomeServiceDetails.js",
+    "update:residence-certificate-details": "node scripts/updateResidenceCertificateDetails.js",
     "update:civil-registration-page-details": "node scripts/updateCivilRegistrationPageDetails.js",
     "update:guidance-service-details": "node scripts/updateGuidanceServiceDetails.js"
   },
