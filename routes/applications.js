@@ -18,6 +18,12 @@ router.post("/", async (req, res) => {
 
     const service = await Service.findOne({ key: serviceKey });
     if (!service) return res.status(404).json({ message: "Service not found" });
+    if (!service.isFreeService) {
+      return res.status(402).json({
+        message: "Complete online payment before submitting this application.",
+        code: "PAYMENT_REQUIRED",
+      });
+    }
 
     const applicationId = await generateApplicationId();
 
@@ -30,6 +36,11 @@ router.post("/", async (req, res) => {
       callerPhone,
       language: language || "ml",
       transcript: transcript || [],
+      payment: {
+        status: "not_required",
+        amountPaise: 0,
+        currency: "INR",
+      },
     });
 
     res.status(201).json(application);
@@ -52,6 +63,13 @@ router.get("/track/:applicationId", async (req, res) => {
       serviceName_en: application.serviceName_en,
       serviceName_ml: application.serviceName_ml,
       status: application.status,
+      payment: application.payment
+        ? {
+            status: application.payment.status,
+            amountPaise: application.payment.amountPaise,
+            currency: application.payment.currency,
+          }
+        : null,
       remarks: application.remarks,
       createdAt: application.createdAt,
       updatedAt: application.updatedAt,

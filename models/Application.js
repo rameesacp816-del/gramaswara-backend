@@ -2,9 +2,22 @@ const mongoose = require("mongoose");
 
 const TranscriptEntrySchema = new mongoose.Schema(
   {
-    speaker: { type: String, enum: ["ai", "user"], required: true },
+    speaker: { type: String, enum: ["ai", "user", "system"], required: true },
     text: { type: String, required: true },
     timestamp: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const PaymentSchema = new mongoose.Schema(
+  {
+    status: { type: String, enum: ["paid", "not_required"], required: true },
+    provider: { type: String, enum: ["razorpay"] },
+    orderId: { type: String },
+    paymentId: { type: String },
+    amountPaise: { type: Number, min: 0, required: true },
+    currency: { type: String, default: "INR" },
+    paidAt: { type: Date },
   },
   { _id: false }
 );
@@ -30,8 +43,11 @@ const ApplicationSchema = new mongoose.Schema(
       enum: ["web-voice-demo", "ivr-call"],
       default: "web-voice-demo",
     },
+    payment: { type: PaymentSchema, default: undefined },
   },
   { timestamps: true }
 );
+
+ApplicationSchema.index({ "payment.orderId": 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("Application", ApplicationSchema);

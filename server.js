@@ -9,6 +9,7 @@ const applicationsRoutes = require("./routes/applications");
 const authRoutes = require("./routes/auth");
 const assistantRoutes = require("./routes/assistant");
 const ttsRoutes = require("./routes/tts");
+const paymentsRoutes = require("./routes/payments");
 
 const app = express();
 const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
@@ -33,6 +34,7 @@ app.get("/api/health", (req, res) => {
 app.use("/api/services", servicesRoutes);
 app.use("/api/categories", categoriesRoutes);
 app.use("/api/applications", applicationsRoutes);
+app.use("/api/payments", paymentsRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/tts", ttsRoutes);
