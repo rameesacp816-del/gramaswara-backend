@@ -1,0 +1,57 @@
+require("dotenv").config();
+const express = require("express");
+const cors = require("cors");
+const connectDB = require("./config/db");
+
+const servicesRoutes = require("./routes/services");
+const categoriesRoutes = require("./routes/categories");
+const applicationsRoutes = require("./routes/applications");
+const authRoutes = require("./routes/auth");
+const assistantRoutes = require("./routes/assistant");
+const ttsRoutes = require("./routes/tts");
+
+const app = express();
+const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      const isLocalDevelopmentOrigin =
+        process.env.NODE_ENV !== "production" &&
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || "");
+
+      callback(null, !origin || origin === clientOrigin || isLocalDevelopmentOrigin);
+    },
+  })
+);
+app.use(express.json());
+
+app.get("/api/health", (req, res) => {
+  res.json({ status: "ok", service: "gramaswara-server", time: new Date().toISOString() });
+});
+
+app.use("/api/services", servicesRoutes);
+app.use("/api/categories", categoriesRoutes);
+app.use("/api/applications", applicationsRoutes);
+app.use("/api/auth", authRoutes);
+app.use("/api/assistant", assistantRoutes);
+app.use("/api/tts", ttsRoutes);
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({ message: "Route not found" });
+});
+
+// Central error handler
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ message: "Internal server error" });
+});
+
+const PORT = process.env.PORT || 5000;
+
+connectDB().then(() => {
+  app.listen(PORT, () => {
+    console.log(`Gramaswara API running on http://localhost:${PORT}`);
+  });
+});
