@@ -16,6 +16,7 @@ const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 
 app.use(
   cors({
+    credentials: true,
     origin: (origin, callback) => {
       const isLocalDevelopmentOrigin =
         process.env.NODE_ENV !== "production" &&
