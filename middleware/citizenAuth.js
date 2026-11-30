@@ -24,8 +24,8 @@ async function requireCitizen(req, res, next) {
       return res.status(401).json({ message: "Invalid or expired session." });
     }
 
-    const citizen = await Citizen.findById(payload.id).select("name email mobileNumber sessionVersion");
-    if (!citizen || citizen.sessionVersion !== payload.sessionVersion) {
+    const citizen = await Citizen.findById(payload.id).select("name email mobileNumber sessionVersion isActive");
+    if (!citizen || citizen.isActive === false || citizen.sessionVersion !== payload.sessionVersion) {
       return res.status(401).json({ message: "Invalid or expired session." });
     }
 
