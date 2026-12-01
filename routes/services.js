@@ -8,6 +8,7 @@ const router = express.Router();
 // GET /api/services - list all services (used by frontend to render the
 // service list and to drive the voice form field-by-field)
 router.get("/", async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const services = await Service.find().sort({ name_en: 1 });
     res.json(services);
@@ -18,6 +19,7 @@ router.get("/", async (req, res) => {
 
 // GET /api/services/:id-or-key
 router.get("/:id", async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const serviceId = req.params.id;
     const service = mongoose.isValidObjectId(serviceId)
