@@ -35,7 +35,16 @@ const ApplicationSchema = new mongoose.Schema(
     transcript: [TranscriptEntrySchema],
     status: {
       type: String,
-      enum: ["Pending Verification", "Verified", "Submitted", "Rejected"],
+      enum: [
+        "Pending Verification",
+        "Verified",
+        "Under Processing",
+        "Documents Required",
+        "Approved",
+        "Rejected",
+        "Completed",
+        "Submitted",
+      ],
       default: "Pending Verification",
     },
     remarks: { type: String, default: "" },

@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const Application = require("../models/Application");
 const Service = require("../models/Service");
 const generateApplicationId = require("../utils/generateId");
@@ -83,6 +84,7 @@ router.get("/track/:applicationId", async (req, res) => {
 
 // GET /api/applications - list all (admin)
 router.get("/", requireAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const { status, serviceKey } = req.query;
     const filter = {};
@@ -98,8 +100,13 @@ router.get("/", requireAdmin, async (req, res) => {
 
 // GET /api/applications/:id - single application detail (admin)
 router.get("/:id", requireAdmin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
-    const application = await Application.findById(req.params.id);
+    const id = req.params.id;
+    const filter = mongoose.isValidObjectId(id)
+      ? { _id: id }
+      : { applicationId: id.toUpperCase() };
+    const application = await Application.findOne(filter);
     if (!application) return res.status(404).json({ message: "Application not found" });
     res.json(application);
   } catch (err) {
@@ -111,7 +118,16 @@ router.get("/:id", requireAdmin, async (req, res) => {
 router.patch("/:id/status", requireAdmin, async (req, res) => {
   try {
     const { status, remarks } = req.body;
-    const allowed = ["Pending Verification", "Verified", "Submitted", "Rejected"];
+    const allowed = [
+      "Pending Verification",
+      "Verified",
+      "Under Processing",
+      "Documents Required",
+      "Approved",
+      "Rejected",
+      "Completed",
+      "Submitted",
+    ];
     if (!allowed.includes(status)) {
       return res.status(400).json({ message: `status must be one of: ${allowed.join(", ")}` });
     }
@@ -119,7 +135,7 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
     const application = await Application.findByIdAndUpdate(
       req.params.id,
       { status, ...(remarks !== undefined ? { remarks } : {}) },
-      { new: true }
+      { new: true, runValidators: true }
     );
     if (!application) return res.status(404).json({ message: "Application not found" });
     res.json(application);
