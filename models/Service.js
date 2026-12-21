@@ -18,6 +18,9 @@ const DocumentDetailsSchema = new mongoose.Schema(
     name_ml: { type: String, trim: true, required: true },
     description_en: { type: String, trim: true, default: "" },
     description_ml: { type: String, trim: true, default: "" },
+    required: { type: Boolean, default: true },
+    serviceKey: { type: String, trim: true, default: "" },
+    to: { type: String, trim: true, default: "" },
     url: {
       type: String,
       trim: true,
@@ -35,6 +38,16 @@ const DocumentDetailsSchema = new mongoose.Schema(
         message: "Related document links must use http or https.",
       },
     },
+  },
+  { _id: false }
+);
+
+const FeeDetailsSchema = new mongoose.Schema(
+  {
+    item_en: { type: String, trim: true, default: "" },
+    item_ml: { type: String, trim: true, default: "" },
+    amount_en: { type: String, trim: true, default: "" },
+    amount_ml: { type: String, trim: true, default: "" },
   },
   { _id: false }
 );
@@ -71,6 +84,7 @@ const ServiceSchema = new mongoose.Schema(
     isFreeService: { type: Boolean, default: false },
     feeInformation_en: { type: String, trim: true, default: "" },
     feeInformation_ml: { type: String, trim: true, default: "" },
+    feeDetails: { type: [FeeDetailsSchema], default: [] },
     concessions_en: { type: String, trim: true, default: "" },
     concessions_ml: { type: String, trim: true, default: "" },
     relatedDocuments_en: { type: [String], default: [] },
