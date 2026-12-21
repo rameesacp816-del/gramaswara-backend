@@ -39,6 +39,8 @@ const ApplicationSchema = new mongoose.Schema(
       default: "Pending Verification",
     },
     remarks: { type: String, default: "" },
+    // Set only when the applicant was signed in; guest applications stay unlinked.
+    citizen: { type: mongoose.Schema.Types.ObjectId, ref: "Citizen", index: true },
     channel: {
       type: String,
       enum: ["web-voice-demo", "ivr-call"],

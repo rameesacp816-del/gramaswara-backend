@@ -6,7 +6,9 @@ const nodemailer = require("nodemailer");
 const Admin = require("../models/Admin");
 const Citizen = require("../models/Citizen");
 const PendingCitizenRegistration = require("../models/PendingCitizenRegistration");
+const { ADMIN_ROLE } = require("../middleware/auth");
 const { COOKIE_NAME, getCitizenToken, requireCitizen } = require("../middleware/citizenAuth");
+const { limits } = require("../middleware/rateLimit");
 const {
   isValidEmail,
   isValidMobileNumber,
@@ -16,6 +18,12 @@ const {
 } = require("../utils/citizenAuth");
 
 const router = express.Router();
+const BCRYPT_COST = 12;
+const MAX_LOGIN_PASSWORD_LENGTH = 1024;
+// Checked when a login names an account that does not exist, so that a wrong
+// password takes as long for an unknown email as for a real one. Without this,
+// response time reveals which emails are registered.
+const TIMING_EQUALIZER_HASH = bcrypt.hashSync("gramaswara-timing-equalizer", BCRYPT_COST);
 const CITIZEN_COOKIE_OPTIONS = {
   httpOnly: true,
   sameSite: "strict",
@@ -99,6 +107,10 @@ function logMailFailure(action, error) {
   console.error(`${action} (${details.join(", ")}).`);
 }
 
+function hashRegistrationToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
 function createRegistrationOtp(email) {
   const otp = crypto.randomInt(100000, 1000000).toString();
   const otpHash = crypto
@@ -120,38 +132,51 @@ async function sendRegistrationOtp(transporter, email, otp) {
 
 // POST /api/auth/login
 // body: { username, password }
-router.post("/login", async (req, res) => {
+router.post("/login", limits.adminLoginPerIp, limits.adminLoginPerUsername, async (req, res) => {
+  const { username, password } = req.body || {};
+  // Both must be plain strings: an object here would be passed to the database
+  // as a query operator, and a non-string password makes bcrypt throw.
+  if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !password) {
+    return res.status(400).json({ message: "username and password are required" });
+  }
+  if (username.length > 100 || password.length > MAX_LOGIN_PASSWORD_LENGTH) {
+    return res.status(401).json({ message: "Invalid username or password" });
+  }
+
   try {
-    const { username, password } = req.body;
-    if (!username || !password) {
-      return res.status(400).json({ message: "username and password are required" });
+    const admin = await Admin.findOne({ username });
+    const passwordMatches = await bcrypt.compare(
+      password,
+      admin ? admin.passwordHash : TIMING_EQUALIZER_HASH
+    );
+    if (!admin || !passwordMatches) {
+      return res.status(401).json({ message: "Invalid username or password" });
     }
 
-    const admin = await Admin.findOne({ username });
-    if (!admin) return res.status(401).json({ message: "Invalid username or password" });
-
-    const valid = await bcrypt.compare(password, admin.passwordHash);
-    if (!valid) return res.status(401).json({ message: "Invalid username or password" });
-
     const token = jwt.sign(
-      { id: admin._id, username: admin.username, name: admin.name },
+      { id: admin._id, username: admin.username, name: admin.name, role: ADMIN_ROLE },
       process.env.JWT_SECRET,
-      { expiresIn: "12h" }
+      { expiresIn: "12h", algorithm: "HS256" }
     );
 
     res.json({ token, admin: { username: admin.username, name: admin.name } });
   } catch (err) {
-    res.status(500).json({ message: "Login failed", error: err.message });
+    console.error("Officer login failed:", err.message);
+    res.status(500).json({ message: "Login failed" });
   }
 });
 
 // Citizen accounts use a separate cookie session and never share officer credentials.
-router.post("/citizen/register", async (req, res) => {
+router.post("/citizen/register", limits.register, async (req, res) => {
   const body = req.body || {};
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const email = normalizeEmail(body.email);
   const mobileNumber = normalizeMobileNumber(body.mobileNumber);
   const { password } = body;
+  const registrationToken =
+    typeof body.registrationToken === "string" && /^[a-f0-9]{64}$/.test(body.registrationToken)
+      ? body.registrationToken
+      : null;
 
   if (name.length < 2 || name.length > 100) {
     return res.status(400).json({ message: "Enter a name between 2 and 100 characters." });
@@ -190,9 +215,25 @@ router.post("/citizen/register", async (req, res) => {
       return res.status(409).json({ message: "An account with this mobile number already exists." });
     }
 
-    const existingPending = await PendingCitizenRegistration.findOne({
-      $or: [{ email }, { mobileNumber }],
-    }).select("email mobileNumber expiresAt lastSentAt");
+    // A registration that this browser already started can be corrected, but only
+    // by presenting the secret it was handed when it started. Without that, a new
+    // request could not safely replace someone else's pending details.
+    let ownPending = null;
+    if (registrationToken) {
+      ownPending = await PendingCitizenRegistration.findOne({
+        registrationTokenHash: hashRegistrationToken(registrationToken),
+      }).select("email mobileNumber expiresAt lastSentAt");
+      if (ownPending && ownPending.expiresAt <= new Date()) {
+        await PendingCitizenRegistration.deleteOne({ _id: ownPending._id });
+        ownPending = null;
+      }
+    }
+
+    const pendingConflictFilter = { $or: [{ email }, { mobileNumber }] };
+    if (ownPending) pendingConflictFilter._id = { $ne: ownPending._id };
+    const existingPending = await PendingCitizenRegistration.findOne(pendingConflictFilter).select(
+      "email mobileNumber expiresAt lastSentAt"
+    );
     if (existingPending && existingPending.expiresAt > new Date()) {
       if (existingPending.email !== email) {
         return res.status(409).json({ message: "An account with this mobile number is already being verified." });
@@ -203,15 +244,59 @@ router.post("/citizen/register", async (req, res) => {
       return res.status(202).json({
         verificationRequired: true,
         email,
-        message: "A verification code is already pending. Check your email or request a new code.",
+        message:
+          "A verification code is already pending for these details. Enter the code from your email or request a new one. To start over with different details, wait about 10 minutes for it to expire.",
       });
     }
     if (existingPending) {
       await PendingCitizenRegistration.deleteOne({ _id: existingPending._id });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+
+    if (ownPending) {
+      const emailChanged = ownPending.email !== email;
+      const waitMs = REGISTRATION_OTP_RESEND_MS - (Date.now() - ownPending.lastSentAt.getTime());
+      if (emailChanged && waitMs > 0) {
+        return res.status(429).json({
+          message: "Please wait a moment before changing your email address.",
+          retryAfterSeconds: Math.ceil(waitMs / 1000),
+        });
+      }
+
+      // The code already sent stays valid while the email is unchanged and a
+      // fresh one would be inside the resend cooldown.
+      const sendNewCode = emailChanged || waitMs <= 0;
+      const details = { name, email, mobileNumber, passwordHash };
+      if (sendNewCode) {
+        const { otp, otpHash } = createRegistrationOtp(email);
+        try {
+          await sendRegistrationOtp(transporter, email, otp);
+        } catch (error) {
+          logMailFailure("Could not send citizen verification email", error);
+          return res.status(503).json({ message: "Could not send the verification code. Please try again later." });
+        }
+        const sentAt = new Date();
+        Object.assign(details, {
+          otpHash,
+          expiresAt: new Date(sentAt.getTime() + REGISTRATION_OTP_TTL_MS),
+          lastSentAt: sentAt,
+          attempts: 0,
+        });
+      }
+      await PendingCitizenRegistration.updateOne({ _id: ownPending._id }, { $set: details });
+
+      return res.status(202).json({
+        verificationRequired: true,
+        email,
+        message: sendNewCode
+          ? "Your details were updated and a new verification code has been sent to your email address."
+          : "Your details were updated. Use the verification code already sent to your email address.",
+      });
+    }
+
     const { otp, otpHash } = createRegistrationOtp(email);
+    const newRegistrationToken = crypto.randomBytes(32).toString("hex");
     const now = new Date();
     const pending = await PendingCitizenRegistration.create({
       name,
@@ -219,6 +304,7 @@ router.post("/citizen/register", async (req, res) => {
       mobileNumber,
       passwordHash,
       otpHash,
+      registrationTokenHash: hashRegistrationToken(newRegistrationToken),
       expiresAt: new Date(now.getTime() + REGISTRATION_OTP_TTL_MS),
       lastSentAt: now,
       attempts: 0,
@@ -235,6 +321,7 @@ router.post("/citizen/register", async (req, res) => {
     return res.status(202).json({
       verificationRequired: true,
       email,
+      registrationToken: newRegistrationToken,
       message: "A verification code has been sent to your email address.",
     });
   } catch (error) {
@@ -248,7 +335,7 @@ router.post("/citizen/register", async (req, res) => {
   }
 });
 
-router.post("/citizen/verify-registration", async (req, res) => {
+router.post("/citizen/verify-registration", limits.verifyRegistration, async (req, res) => {
   const body = req.body || {};
   const email = normalizeEmail(body.email);
   const otp = typeof body.otp === "string" ? body.otp.trim() : "";
@@ -317,7 +404,7 @@ router.post("/citizen/verify-registration", async (req, res) => {
   }
 });
 
-router.post("/citizen/resend-registration-otp", async (req, res) => {
+router.post("/citizen/resend-registration-otp", limits.resendRegistrationOtp, async (req, res) => {
   const email = normalizeEmail((req.body || {}).email);
   if (!isValidEmail(email)) {
     return res.status(400).json({ message: "Enter a valid email address." });
@@ -381,18 +468,27 @@ router.post("/citizen/resend-registration-otp", async (req, res) => {
   }
 });
 
-router.post("/citizen/login", async (req, res) => {
+router.post("/citizen/login", limits.citizenLoginPerIp, limits.citizenLoginPerEmail, async (req, res) => {
   const body = req.body || {};
   const email = normalizeEmail(body.email);
   const { password, rememberMe } = body;
-  if (!isValidEmail(email) || typeof password !== "string" || password.length === 0) {
+  if (
+    !isValidEmail(email) ||
+    typeof password !== "string" ||
+    password.length === 0 ||
+    password.length > MAX_LOGIN_PASSWORD_LENGTH
+  ) {
     return res.status(400).json({ message: "Enter a valid email address and password." });
   }
 
   try {
     const citizen = await Citizen.findOne({ email }).select("+passwordHash isActive");
-    const valid = citizen && await bcrypt.compare(password, citizen.passwordHash);
-    if (!valid) {
+    // Always run one bcrypt comparison, so an unknown email is as slow as a real one.
+    const passwordMatches = await bcrypt.compare(
+      password,
+      citizen ? citizen.passwordHash : TIMING_EQUALIZER_HASH
+    );
+    if (!citizen || !passwordMatches) {
       return res.status(401).json({ message: "Invalid email or password." });
     }
     if (citizen.isActive === false) {
@@ -415,7 +511,7 @@ router.post("/citizen/logout", async (req, res, next) => {
   const token = getCitizenToken(req);
   if (token) {
     try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET);
+      const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
       if (payload.role === "citizen" && payload.id) {
         await Citizen.updateOne(
           { _id: payload.id, sessionVersion: payload.sessionVersion },
@@ -433,7 +529,7 @@ router.post("/citizen/logout", async (req, res, next) => {
   return res.status(204).end();
 });
 
-router.post("/citizen/forgot-password", async (req, res) => {
+router.post("/citizen/forgot-password", limits.forgotPassword, async (req, res) => {
   const email = normalizeEmail((req.body || {}).email);
   if (!isValidEmail(email)) {
     return res.status(400).json({ message: "Enter a valid email address." });
@@ -471,22 +567,32 @@ router.post("/citizen/forgot-password", async (req, res) => {
 
     const clientOrigin = (process.env.CLIENT_ORIGIN || "http://localhost:5173").replace(/\/+$/, "");
     const resetUrl = `${clientOrigin}/reset-password?token=${encodeURIComponent(resetToken)}`;
-    try {
-      await transporter.sendMail({
-        from: mailFrom(),
-        to: citizen.email,
-        subject: "Reset your Gramaswara password",
-        text: `Use this link to reset your Gramaswara password. It expires in one hour:\n\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
-        html: `<p>Use the link below to reset your Gramaswara password. It expires in one hour.</p><p><a href="${resetUrl}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
-      });
-    } catch (error) {
-      await Citizen.updateOne(
-        { _id: citizen._id, resetPasswordTokenHash: tokenHash },
-        { $unset: { resetPasswordTokenHash: 1, resetPasswordExpires: 1, resetPasswordRequestedAt: 1 } }
-      );
-      logMailFailure("Could not send password reset email", error);
-      return res.status(503).json({ message: "Could not send the reset email. Please try again later." });
-    }
+    // Sent in the background rather than awaited. Waiting for the mail server made
+    // the reply slow only for registered emails, which revealed who has an account,
+    // and a send failure would have been visible for registered emails only. Now
+    // every request gets the same quick reply; failures are logged and the unused
+    // token is discarded.
+    (async () => {
+      try {
+        await transporter.sendMail({
+          from: mailFrom(),
+          to: citizen.email,
+          subject: "Reset your Gramaswara password",
+          text: `Use this link to reset your Gramaswara password. It expires in one hour:\n\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
+          html: `<p>Use the link below to reset your Gramaswara password. It expires in one hour.</p><p><a href="${resetUrl}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+        });
+      } catch (error) {
+        logMailFailure("Could not send password reset email", error);
+        try {
+          await Citizen.updateOne(
+            { _id: citizen._id, resetPasswordTokenHash: tokenHash },
+            { $unset: { resetPasswordTokenHash: 1, resetPasswordExpires: 1, resetPasswordRequestedAt: 1 } }
+          );
+        } catch (cleanupError) {
+          console.error("Could not discard an unused password reset token:", cleanupError.message);
+        }
+      }
+    })();
 
     return res.json({ message: RESET_REQUEST_MESSAGE });
   } catch (error) {
@@ -495,7 +601,7 @@ router.post("/citizen/forgot-password", async (req, res) => {
   }
 });
 
-router.post("/citizen/reset-password", async (req, res) => {
+router.post("/citizen/reset-password", limits.resetPassword, async (req, res) => {
   const { token, password } = req.body || {};
   if (typeof token !== "string" || token.length !== 64 || !/^[a-f0-9]+$/i.test(token)) {
     return res.status(400).json({ message: "This password reset link is invalid or has expired." });
@@ -514,7 +620,7 @@ router.post("/citizen/reset-password", async (req, res) => {
       return res.status(400).json({ message: "This password reset link is invalid or has expired." });
     }
 
-    citizen.passwordHash = await bcrypt.hash(password, 12);
+    citizen.passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     citizen.sessionVersion += 1;
     citizen.resetPasswordTokenHash = undefined;
     citizen.resetPasswordExpires = undefined;

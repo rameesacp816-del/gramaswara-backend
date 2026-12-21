@@ -6,6 +6,7 @@ const Service = require("../models/Service");
 const generateApplicationId = require("../utils/generateId");
 const { getRazorpayConfig, toPaise, verifyPaymentSignature } = require("../utils/razorpay");
 const { requireAdmin } = require("../middleware/auth");
+const { optionalCitizen } = require("../middleware/citizenAuth");
 
 const router = express.Router();
 const DEFAULT_PAGE_SIZE = 25;
@@ -55,7 +56,9 @@ function paymentResult(application) {
   };
 }
 
-router.post("/orders", async (req, res) => {
+// A signed-in citizen's id is stored on the payment attempt here, so verification
+// (which only needs the Razorpay signature) can still link the application to them.
+router.post("/orders", optionalCitizen, async (req, res) => {
   try {
     if (!isValidApplicationPayload(req.body)) {
       return res.status(400).json({
@@ -107,6 +110,7 @@ router.post("/orders", async (req, res) => {
       callerPhone: typeof req.body.callerPhone === "string" ? req.body.callerPhone : "",
       language: req.body.language || "ml",
       transcript: req.body.transcript || [],
+      citizen: req.citizen?._id,
     });
 
     res.status(201).json({
@@ -190,6 +194,7 @@ router.post("/verify", async (req, res) => {
       callerPhone: attempt.callerPhone,
       language: attempt.language,
       transcript: attempt.transcript,
+      citizen: attempt.citizen,
       payment: {
         status: "paid",
         provider: "razorpay",

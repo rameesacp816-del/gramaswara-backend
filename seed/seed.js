@@ -321,17 +321,24 @@ async function run() {
   }
 
   const adminUsername = process.env.ADMIN_USERNAME || "admin";
-  const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
+  // No built-in default password: a well-known one would be the first thing tried.
+  const generatedPassword = process.env.ADMIN_PASSWORD ? null : require("crypto").randomBytes(12).toString("base64url");
+  const adminPassword = process.env.ADMIN_PASSWORD || generatedPassword;
 
   const existingAdmin = await Admin.findOne({ username: adminUsername });
   if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash(adminPassword, 10);
+    const passwordHash = await bcrypt.hash(adminPassword, 12);
     await Admin.create({
       username: adminUsername,
       passwordHash,
       name: "Panchayat Officer",
     });
-    console.log(`Created admin account -> username: ${adminUsername}, password: ${adminPassword}`);
+    if (generatedPassword) {
+      console.log(`Created admin account -> username: ${adminUsername}`);
+      console.log(`Generated password (shown once, save it now): ${generatedPassword}`);
+    } else {
+      console.log(`Created admin account -> username: ${adminUsername} (password from ADMIN_PASSWORD)`);
+    }
   } else {
     console.log(`Admin account "${adminUsername}" already exists, skipping.`);
   }

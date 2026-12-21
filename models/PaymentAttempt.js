@@ -23,6 +23,8 @@ const PaymentAttemptSchema = new mongoose.Schema(
     transcript: { type: [TranscriptEntrySchema], default: [] },
     status: { type: String, enum: ["pending", "completed"], default: "pending" },
     application: { type: mongoose.Schema.Types.ObjectId, ref: "Application" },
+    // The signed-in citizen who started checkout, copied onto the application after payment.
+    citizen: { type: mongoose.Schema.Types.ObjectId, ref: "Citizen" },
   },
   { timestamps: true }
 );

@@ -3,12 +3,37 @@ const Application = require("../models/Application");
 const Service = require("../models/Service");
 const generateApplicationId = require("../utils/generateId");
 const { requireAdmin } = require("../middleware/auth");
+const { optionalCitizen, requireCitizen } = require("../middleware/citizenAuth");
+const { limits } = require("../middleware/rateLimit");
+const { isSamePhoneNumber } = require("../utils/citizenAuth");
 
 const router = express.Router();
 
+// The fields a citizen may see about an application. Deliberately leaves out the
+// answers, transcript, and Razorpay order/payment identifiers.
+function trackingView(application) {
+  return {
+    applicationId: application.applicationId,
+    serviceName_en: application.serviceName_en,
+    serviceName_ml: application.serviceName_ml,
+    status: application.status,
+    payment: application.payment
+      ? {
+          status: application.payment.status,
+          amountPaise: application.payment.amountPaise,
+          currency: application.payment.currency,
+        }
+      : null,
+    remarks: application.remarks,
+    createdAt: application.createdAt,
+    updatedAt: application.updatedAt,
+  };
+}
+
 // POST /api/applications - submit a completed voice application (public)
 // body: { serviceKey, answers, callerPhone, language, transcript }
-router.post("/", async (req, res) => {
+// If the caller is signed in, the application is linked to their account.
+router.post("/", optionalCitizen, async (req, res) => {
   try {
     const { serviceKey, answers, callerPhone, language, transcript } = req.body;
 
@@ -36,6 +61,7 @@ router.post("/", async (req, res) => {
       callerPhone,
       language: language || "ml",
       transcript: transcript || [],
+      citizen: req.citizen?._id,
       payment: {
         status: "not_required",
         amountPaise: 0,
@@ -58,24 +84,80 @@ router.get("/track/:applicationId", async (req, res) => {
     if (!application) {
       return res.status(404).json({ message: "No application found with that ID" });
     }
-    res.json({
-      applicationId: application.applicationId,
-      serviceName_en: application.serviceName_en,
-      serviceName_ml: application.serviceName_ml,
-      status: application.status,
-      payment: application.payment
-        ? {
-            status: application.payment.status,
-            amountPaise: application.payment.amountPaise,
-            currency: application.payment.currency,
-          }
-        : null,
-      remarks: application.remarks,
-      createdAt: application.createdAt,
-      updatedAt: application.updatedAt,
-    });
+    res.json(trackingView(application));
   } catch (err) {
     res.status(500).json({ message: "Failed to track application", error: err.message });
+  }
+});
+
+// GET /api/applications/mine - the signed-in citizen's own applications, newest first.
+// Must stay above the admin "/:id" route so "mine" is not read as an application id.
+const MAX_MY_APPLICATIONS = 100;
+router.get("/mine", requireCitizen, async (req, res) => {
+  try {
+    const applications = await Application.find({ citizen: req.citizen._id })
+      .select("applicationId serviceName_en serviceName_ml status payment remarks createdAt updatedAt")
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(MAX_MY_APPLICATIONS)
+      .lean();
+    res.json({ applications: applications.map(trackingView) });
+  } catch (err) {
+    console.error("Could not load citizen applications:", err.message);
+    res.status(500).json({ message: "Could not load your applications." });
+  }
+});
+
+// POST /api/applications/claim - add an older, unlinked application to the signed-in
+// citizen's account. Applications filed as a guest, or before accounts could own
+// them, have no owner. Proof of ownership is the application ID plus the mobile
+// number it was filed with. Applications that already belong to an account are
+// never moved, and every failure gets the same answer so this cannot be used to
+// find out which IDs exist or which phone numbers are on them.
+// body: { applicationId, mobileNumber }
+const CLAIM_FAILED_MESSAGE =
+  "We could not match that application ID and mobile number. Check both and try again.";
+const CITIZEN_VIEW_FIELDS =
+  "applicationId serviceName_en serviceName_ml status payment remarks createdAt updatedAt";
+
+router.post("/claim", requireCitizen, limits.claimApplicationPerIp, limits.claimApplication, async (req, res) => {
+  const { applicationId, mobileNumber } = req.body || {};
+  if (
+    typeof applicationId !== "string" ||
+    typeof mobileNumber !== "string" ||
+    !applicationId.trim() ||
+    !mobileNumber.trim() ||
+    applicationId.length > 40 ||
+    mobileNumber.length > 30
+  ) {
+    return res.status(400).json({ message: "Enter the application ID and the mobile number it was filed with." });
+  }
+
+  try {
+    const application = await Application.findOne({
+      applicationId: applicationId.trim().toUpperCase(),
+    }).select(`${CITIZEN_VIEW_FIELDS} callerPhone citizen`);
+
+    if (application?.citizen && String(application.citizen) === String(req.citizen._id)) {
+      return res.json({ application: trackingView(application), alreadyAdded: true });
+    }
+    if (!application || application.citizen || !isSamePhoneNumber(application.callerPhone, mobileNumber)) {
+      return res.status(404).json({ message: CLAIM_FAILED_MESSAGE });
+    }
+
+    // The unowned check is repeated in the update itself, so two people claiming
+    // the same application at the same moment cannot both win. timestamps: false
+    // keeps "last updated" meaning the last real change to the application.
+    const claimed = await Application.findOneAndUpdate(
+      { _id: application._id, citizen: null },
+      { $set: { citizen: req.citizen._id } },
+      { new: true, timestamps: false }
+    ).select(CITIZEN_VIEW_FIELDS);
+    if (!claimed) return res.status(404).json({ message: CLAIM_FAILED_MESSAGE });
+
+    res.json({ application: trackingView(claimed) });
+  } catch (err) {
+    console.error("Could not add application to citizen account:", err.message);
+    res.status(500).json({ message: "Could not add that application. Please try again." });
   }
 });
 

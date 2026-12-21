@@ -2,6 +2,14 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const connectDB = require("./config/db");
+const { validateEnv } = require("./config/validateEnv");
+
+const { errors: envErrors, warnings: envWarnings } = validateEnv();
+envWarnings.forEach((warning) => console.warn(`Warning: ${warning}`));
+if (envErrors.length) {
+  envErrors.forEach((error) => console.error(`Configuration error: ${error}`));
+  process.exit(1);
+}
 
 const servicesRoutes = require("./routes/services");
 const categoriesRoutes = require("./routes/categories");
@@ -14,6 +22,14 @@ const citizensRoutes = require("./routes/citizens");
 
 const app = express();
 const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+
+// Behind a reverse proxy or load balancer, set TRUST_PROXY to the number of
+// proxies in front of this server (usually 1). Rate limits then use each
+// visitor's real address instead of the proxy's.
+if (process.env.TRUST_PROXY) {
+  const hops = Number(process.env.TRUST_PROXY);
+  app.set("trust proxy", Number.isInteger(hops) ? hops : process.env.TRUST_PROXY);
+}
 
 app.use(
   cors({
