@@ -60,7 +60,11 @@ function createCitizenSession(res, citizen, rememberMe) {
 function logMailFailure(action, error) {
   const details = [error.code || "SMTP_ERROR"];
   if (Number.isInteger(error.responseCode)) details.push(`response ${error.responseCode}`);
-  console.error(`${action} (${details.join(", ")}).`);
+  if (error.command) details.push(`during ${error.command.split(" ")[0]}`);
+  // The mail server's own reply says why it refused (for example a blocked IP or
+  // an unverified sender). It never contains the SMTP password.
+  const reply = String(error.response || error.message || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  console.error(`${action} (${details.join(", ")})${reply ? `: ${reply}` : "."}`);
 }
 
 function hashRegistrationToken(token) {
