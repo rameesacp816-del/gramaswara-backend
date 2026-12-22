@@ -209,14 +209,32 @@ or "unclear" if you cannot tell.`;
   return { lang: null, method: "keyword" };
 }
 
-// Simple yes/no detector across English + Malayalam (Manglish included)
+// Simple yes/no detector across English + Malayalam (Manglish included).
+// Negatives are checked first and English/Manglish words are matched as whole
+// words, so "not correct", "incorrect" and "ശരിയല്ല" (not right) count as "no"
+// even though they contain "correct" or "ശരി", and "book" is not read as "ok".
+const YES_WORDS = ["yes", "yeah", "yep", "yup", "correct", "right", "confirm", "confirmed", "ok", "okay",
+  "sure", "aam", "athe", "athey", "sheri", "shari", "seri", "undu", "uvvu"];
+const NO_WORDS = ["no", "nope", "nah", "not", "wrong", "incorrect", "cancel", "alla", "illa", "venda",
+  "sheriyalla", "shariyalla", "thettanu", "thettu"];
+const YES_ML = ["ശരി", "അതെ", "ഉവ്വ്", "ഓക്കെ", "നല്ലത്"];
+
+// Malayalam negatives: അല്ല / ഇല്ല / വേണ്ട, words ending in the negative suffix
+// (ശരിയല്ല "not right", കിട്ടിയില്ല), and തെറ്റ് "wrong". Matched per word so
+// നല്ല ("good") and എല്ലാം ("all") are not mistaken for "no".
+function isMalayalamNegative(word) {
+  return ["അല്ല", "ഇല്ല", "വേണ്ട"].includes(word) ||
+    word.endsWith("യല്ല") || word.endsWith("ില്ല") || word.startsWith("തെറ്റ");
+}
+
 function detectYesNo(text) {
   const normalized = text.toLowerCase().trim();
-  const yesWords = ["yes", "yeah", "yep", "correct", "confirm", "ok", "okay", "aam", "athe", "ശരി", "അതെ", "ok aanu"];
-  const noWords = ["no", "nope", "wrong", "incorrect", "cancel", "alla", "illa", "അല്ല", "ഇല്ല"];
-
-  if (yesWords.some((w) => normalized.includes(w))) return "yes";
-  if (noWords.some((w) => normalized.includes(w))) return "no";
+  const words = normalized.split(/[^a-z']+/).filter(Boolean);
+  const mlWords = normalized.split(/[^\u0d00-\u0d7f]+/).filter(Boolean);
+  if (mlWords.some(isMalayalamNegative) || words.some((w) => NO_WORDS.includes(w) || w === "don't" || w === "isn't")) {
+    return "no";
+  }
+  if (YES_ML.some((w) => normalized.includes(w)) || words.some((w) => YES_WORDS.includes(w))) return "yes";
   return "unclear";
 }
 

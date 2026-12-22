@@ -1,6 +1,7 @@
 const express = require("express");
 const Service = require("../models/Service");
 const { detectIntent, detectYesNo, correctSpelling, detectLanguageChoice } = require("../utils/nlp");
+const { MAX_ANSWER_LENGTH, checkAnswer } = require("../utils/answerCheck");
 
 const router = express.Router();
 
@@ -69,6 +70,31 @@ router.post("/detect-language", async (req, res) => {
   }
   const result = await detectLanguageChoice(text);
   res.json(result);
+});
+
+// POST /api/assistant/check-answer
+// body: { text, fieldKey, fieldLabel, question, serviceName }
+// Checks that a spoken answer makes sense for the question asked (a real
+// mobile number, a date that isn't in the future, not "I don't know", not an
+// off-topic reply). Replies { valid, reason_en, reason_ml, normalized? }.
+// Uses rules first, then Gemini if configured; if Gemini fails the answer is
+// accepted, so a call is never blocked by this check.
+router.post("/check-answer", async (req, res) => {
+  const { text, fieldKey, fieldLabel, question, serviceName } = req.body || {};
+  const optionalStrings = [fieldKey, fieldLabel, question, serviceName];
+  if (
+    typeof text !== "string" ||
+    text.length > MAX_ANSWER_LENGTH ||
+    optionalStrings.some((value) => value !== undefined && (typeof value !== "string" || value.length > 500))
+  ) {
+    return res.status(400).json({ message: "text is required and must be at most 1000 characters" });
+  }
+  try {
+    res.json(await checkAnswer(text, { fieldKey, fieldLabel, question, serviceName }));
+  } catch (err) {
+    console.error("Answer check failed:", err.message);
+    res.json({ valid: true, method: "error" });
+  }
 });
 
 module.exports = router;
