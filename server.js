@@ -20,6 +20,7 @@ const ttsRoutes = require("./routes/tts");
 const paymentsRoutes = require("./routes/payments");
 const citizensRoutes = require("./routes/citizens");
 const contactRoutes = require("./routes/contact");
+const { warmUpMailer } = require("./utils/mailer");
 
 const app = express();
 const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
@@ -76,5 +77,6 @@ const PORT = process.env.PORT || 5000;
 connectDB().then(() => {
   app.listen(PORT, () => {
     console.log(`Gramaswara API running on http://localhost:${PORT}`);
+    warmUpMailer();
   });
 });
