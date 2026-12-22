@@ -114,6 +114,38 @@ router.get("/mine", requireCitizen, async (req, res) => {
   }
 });
 
+// GET /api/applications/mine/:applicationId/slip - full slip details for the owner.
+router.get("/mine/:applicationId/slip", requireCitizen, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const application = await Application.findOne({
+      applicationId: req.params.applicationId.toUpperCase(),
+      citizen: req.citizen._id,
+    })
+      .select("applicationId serviceKey serviceName_en serviceName_ml answers callerPhone language status payment governmentVerification createdAt")
+      .lean();
+    if (!application) return res.status(404).json({ message: "Application not found." });
+
+    const service = await Service.findOne({ key: application.serviceKey }).select("fields").lean();
+    const answers = application.answers instanceof Map
+      ? Object.fromEntries(application.answers.entries())
+      : application.answers || {};
+
+    res.json({
+      application: {
+        ...application,
+        answers,
+        governmentVerification: citizenGovernmentVerificationView(application),
+      },
+      serviceFields: service?.fields || [],
+      applicantName: req.citizen.name || "",
+    });
+  } catch (err) {
+    console.error("Could not load citizen application slip:", err.message);
+    res.status(500).json({ message: "Could not load this application slip." });
+  }
+});
+
 // POST /api/applications/claim - add an older, unlinked application to the signed-in
 // citizen's account. Applications filed as a guest, or before accounts could own
 // them, have no owner. Proof of ownership is the application ID plus the mobile
