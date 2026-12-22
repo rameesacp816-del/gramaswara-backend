@@ -1,4 +1,9 @@
 const mongoose = require("mongoose");
+const {
+  DEFAULT_GOVERNMENT_VERIFICATION_STATUS,
+  GOVERNMENT_VERIFICATION_STATUSES,
+  MAX_GOVERNMENT_VERIFICATION_NOTE_LENGTH,
+} = require("../utils/governmentVerification");
 
 const TranscriptEntrySchema = new mongoose.Schema(
   {
@@ -19,6 +24,21 @@ const PaymentSchema = new mongoose.Schema(
     amountPaise: { type: Number, min: 0, required: true },
     currency: { type: String, default: "INR" },
     paidAt: { type: Date },
+  },
+  { _id: false }
+);
+
+const GovernmentVerificationSchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: GOVERNMENT_VERIFICATION_STATUSES,
+      default: DEFAULT_GOVERNMENT_VERIFICATION_STATUS,
+      required: true,
+    },
+    note: { type: String, default: "", maxlength: MAX_GOVERNMENT_VERIFICATION_NOTE_LENGTH },
+    updatedAt: { type: Date },
+    updatedBy: { type: String }, // the officer's display name
   },
   { _id: false }
 );
@@ -48,6 +68,8 @@ const ApplicationSchema = new mongoose.Schema(
       default: "Pending Verification",
     },
     remarks: { type: String, default: "" },
+    // Every new application starts as "Pending" government verification.
+    governmentVerification: { type: GovernmentVerificationSchema, default: () => ({}) },
     // Set only when the applicant was signed in; guest applications stay unlinked.
     citizen: { type: mongoose.Schema.Types.ObjectId, ref: "Citizen", index: true },
     channel: {

@@ -7,6 +7,11 @@ const { requireAdmin } = require("../middleware/auth");
 const { optionalCitizen, requireCitizen } = require("../middleware/citizenAuth");
 const { limits } = require("../middleware/rateLimit");
 const { isSamePhoneNumber } = require("../utils/citizenAuth");
+const {
+  GOVERNMENT_VERIFICATION_STATUSES,
+  MAX_GOVERNMENT_VERIFICATION_NOTE_LENGTH,
+  citizenGovernmentVerificationView,
+} = require("../utils/governmentVerification");
 
 const router = express.Router();
 
@@ -26,6 +31,7 @@ function trackingView(application) {
         }
       : null,
     remarks: application.remarks,
+    governmentVerification: citizenGovernmentVerificationView(application),
     createdAt: application.createdAt,
     updatedAt: application.updatedAt,
   };
@@ -97,7 +103,7 @@ const MAX_MY_APPLICATIONS = 100;
 router.get("/mine", requireCitizen, async (req, res) => {
   try {
     const applications = await Application.find({ citizen: req.citizen._id })
-      .select("applicationId serviceName_en serviceName_ml status payment remarks createdAt updatedAt")
+      .select("applicationId serviceName_en serviceName_ml status payment remarks governmentVerification createdAt updatedAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(MAX_MY_APPLICATIONS)
       .lean();
@@ -118,7 +124,7 @@ router.get("/mine", requireCitizen, async (req, res) => {
 const CLAIM_FAILED_MESSAGE =
   "We could not match that application ID and mobile number. Check both and try again.";
 const CITIZEN_VIEW_FIELDS =
-  "applicationId serviceName_en serviceName_ml status payment remarks createdAt updatedAt";
+  "applicationId serviceName_en serviceName_ml status payment remarks governmentVerification createdAt updatedAt";
 
 router.post("/claim", requireCitizen, limits.claimApplicationPerIp, limits.claimApplication, async (req, res) => {
   const { applicationId, mobileNumber } = req.body || {};
@@ -223,6 +229,46 @@ router.patch("/:id/status", requireAdmin, async (req, res) => {
     res.json(application);
   } catch (err) {
     res.status(500).json({ message: "Failed to update application", error: err.message });
+  }
+});
+
+// PATCH /api/applications/:id/government-verification - record the government
+// verification outcome (admin). body: { status, note? }
+// The note is for officers only; applicants see just the outcome and its date.
+router.patch("/:id/government-verification", requireAdmin, async (req, res) => {
+  const { status, note } = req.body || {};
+  if (!GOVERNMENT_VERIFICATION_STATUSES.includes(status)) {
+    return res.status(400).json({
+      message: `status must be one of: ${GOVERNMENT_VERIFICATION_STATUSES.join(", ")}`,
+    });
+  }
+  if (note !== undefined && (typeof note !== "string" || note.length > MAX_GOVERNMENT_VERIFICATION_NOTE_LENGTH)) {
+    return res.status(400).json({
+      message: `note must be text of at most ${MAX_GOVERNMENT_VERIFICATION_NOTE_LENGTH} characters`,
+    });
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(404).json({ message: "Application not found" });
+  }
+
+  const update = {
+    "governmentVerification.status": status,
+    "governmentVerification.updatedAt": new Date(),
+    "governmentVerification.updatedBy": req.admin.name || req.admin.username || "Officer",
+  };
+  if (note !== undefined) update["governmentVerification.note"] = note.trim();
+
+  try {
+    const application = await Application.findByIdAndUpdate(
+      req.params.id,
+      { $set: update },
+      { new: true, runValidators: true }
+    );
+    if (!application) return res.status(404).json({ message: "Application not found" });
+    res.json(application);
+  } catch (err) {
+    console.error("Could not update government verification:", err.message);
+    res.status(500).json({ message: "Failed to update government verification" });
   }
 });
 

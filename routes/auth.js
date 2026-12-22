@@ -438,7 +438,11 @@ router.post("/citizen/login", limits.citizenLoginPerIp, limits.citizenLoginPerEm
   }
 
   try {
-    const citizen = await Citizen.findOne({ email }).select("+passwordHash isActive");
+    // Only "+passwordHash": adding it keeps every default field. Naming any plain field
+    // here (such as isActive) would switch Mongoose to "only these fields", leaving out
+    // sessionVersion, name and email. The session token would then be issued without a
+    // sessionVersion and rejected on the very next request.
+    const citizen = await Citizen.findOne({ email }).select("+passwordHash");
     // Always run one bcrypt comparison, so an unknown email is as slow as a real one.
     const passwordMatches = await bcrypt.compare(
       password,
