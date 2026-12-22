@@ -48,11 +48,18 @@ function isValidApplicationPayload(body) {
 function paymentResult(application) {
   return {
     applicationId: application.applicationId,
+    serviceKey: application.serviceKey,
     serviceName_en: application.serviceName_en,
     serviceName_ml: application.serviceName_ml,
+    answers: application.answers instanceof Map
+      ? Object.fromEntries(application.answers.entries())
+      : application.answers || {},
+    callerPhone: application.callerPhone,
+    language: application.language,
     status: application.status,
     createdAt: application.createdAt,
     payment: application.payment,
+    governmentVerification: application.governmentVerification,
   };
 }
 
